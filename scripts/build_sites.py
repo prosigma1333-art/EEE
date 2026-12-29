@@ -10,7 +10,12 @@ ROOT = Path(__file__).resolve().parent.parent
 ZIPS, OUT = ROOT / "zips", ROOT / "_site"
 VER = re.compile(r"[-_ ](\d{4}-\d{2}-\d{2}|\d{8}|v?\d+(?:\.\d+)*)$", re.I)
 
-def base(stem): return VER.sub("", stem) or stem
+COPY = re.compile(r"(\s*\(\d+\)|[-_ ]copy)$", re.I)  # "site (1)", "site(2)", "site copy"
+def base(stem):
+    while True:  # strip stacked suffixes, e.g. "site-v2 (1)"
+        new = VER.sub("", COPY.sub("", stem).strip())
+        if not new or new == stem: return stem
+        stem = new
 def slug(s): return re.sub(r"[^a-z0-9._-]+", "-", s.lower()).strip("-") or "site"
 def natkey(s): return [int(x) for x in re.findall(r"\d+", s)]
 
@@ -36,7 +41,7 @@ def extract(z, dest):
 def main():
     ZIPS.mkdir(exist_ok=True)
     groups = {}
-    for z in ZIPS.glob("*.zip"): groups.setdefault(base(z.stem).lower(), []).append(z)
+    for z in (p for p in ZIPS.iterdir() if p.suffix.lower() == ".zip"): groups.setdefault(base(z.stem).lower(), []).append(z)
     shutil.rmtree(OUT, ignore_errors=True); OUT.mkdir()
     shutil.copy(ROOT / "index.html", OUT / "index.html"); (OUT / ".nojekyll").touch()
     if (ROOT / "engine").is_dir(): shutil.copytree(ROOT / "engine", OUT / "engine")

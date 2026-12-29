@@ -2,8 +2,8 @@
 <style>
 body{margin:0 auto;background:#0e1116;color:#e6e9ef;font:14px system-ui,sans-serif;padding:12px;max-width:760px}h1{font-size:18px;margin:4px 0 8px}
 .card{background:#171c24;border-radius:12px;padding:10px;margin-bottom:12px}.mut{color:#8a93a3;font-size:12px}
-#board{display:grid;grid-template-columns:repeat(8,1fr);width:100%;max-width:420px;aspect-ratio:1;margin:0 auto 8px;border-radius:6px;overflow:hidden}
-#board div{display:flex;align-items:center;justify-content:center;font-size:min(8vw,38px);line-height:1}.l{background:#b8c4d6}.d{background:#6b7f9c}
+#board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));width:100%;max-width:420px;aspect-ratio:1;margin:0 auto 8px;border-radius:6px;overflow:hidden}
+#board div{min-width:0;min-height:0;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:min(8vw,38px);line-height:1}.l{background:#b8c4d6}.d{background:#6b7f9c}
 canvas{width:100%;display:block;border-radius:8px;background:#0a0d12}button,select{background:#232b38;color:#e6e9ef;border:0;border-radius:8px;padding:8px 10px;font:inherit}
 </style></head><body>
 <h1>🪰 Whole fly brain (FlyWire connectome) replay</h1><div id="meta" class="mut">loading…</div>
@@ -13,7 +13,7 @@ canvas{width:100%;display:block;border-radius:8px;background:#0a0d12}button,sele
 <script>
 const $=id=>document.getElementById(id),GL={p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};let M,frames=[],i=0,paused=false,flash={c:'',a:0},cur=null;
 function board(fen,mv){const b=$('board');b.innerHTML='';let r=0,c=0;const rows=fen.split(' ')[0].split('/');rows.forEach((row,r)=>{let c=0;for(const ch of row){if(/\d/.test(ch)){for(let k=0;k<+ch;k++,c++)cell(b,r,c)}else{cell(b,r,c,ch);c++}}});
- function cell(b,r,c,ch){const d=document.createElement('div');d.className=(r+c)%2?'d':'l';if(ch){const w=ch==ch.toUpperCase();d.textContent=GL[ch.toLowerCase()];d.style.color=w?'#fff':'#111';d.style.textShadow=w?'0 0 2px #000,0 0 2px #000':'0 0 1px #fff'}
+ function cell(b,r,c,ch){const d=document.createElement('div');d.className=(r+c)%2?'d':'l';if(ch){const w=ch==ch.toUpperCase();d.textContent=GL[ch.toLowerCase()]+'\uFE0E';d.style.color=w?'#fff':'#111';d.style.textShadow=w?'0 0 2px #000,0 0 2px #000':'0 0 1px #fff'}
  if(mv&&(sqn(r,c)==mv.slice(0,2)||sqn(r,c)==mv.slice(2,4)))d.style.outline='3px solid #f5a524',d.style.outlineOffset='-3px';b.appendChild(d)}function sqn(r,c){return 'abcdefgh'[c]+(8-r)}}
 const bx=$('brain').getContext('2d'),COLS=13,CW=50,CH=55;
 function draw(){bx.fillStyle='#0a0d12';bx.fillRect(0,0,650,330);if(cur&&M){cur.reg.forEach((v,k)=>{const x=(k%COLS)*CW,y=((k/COLS)|0)*CH;bx.fillStyle=`rgba(245,165,36,${.08+v/300})`;bx.fillRect(x+2,y+2,CW-4,CH-4)});
