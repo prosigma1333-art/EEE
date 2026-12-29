@@ -2,7 +2,6 @@ name: Deploy site from zips
 on:
   push:
     branches: [main]
-    paths: ['zips/**', 'index.html', 'scripts/**', 'engine/**', '.github/workflows/deploy.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -19,6 +18,31 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
+      - name: Unzip repo bundle first
+        run: |
+          python - <<'PY'
+          import zipfile, pathlib
+          NEED = "scripts/build_sites.py"
+          found = False
+          for z in sorted(pathlib.Path(".").rglob("*.zip"), key=lambda p: p.stat().st_mtime):
+              if {".git", "_site", "node_modules"} & set(z.parts): continue
+              try: zf = zipfile.ZipFile(z)
+              except Exception: continue
+              names = [n for n in zf.namelist() if not n.startswith("__MACOSX")]
+              tops = {n.split("/")[0] for n in names if "/" in n}
+              prefix = next((p for p in [""] + [t + "/" for t in tops] if p + NEED in names), None)
+              if prefix is None: continue
+              for m in zf.infolist():
+                  n = m.filename
+                  if n.startswith("__MACOSX") or not n.startswith(prefix) or m.is_dir(): continue
+                  rel = n[len(prefix):]
+                  if rel.startswith(".github/") or ".." in rel.split("/"): continue
+                  out = pathlib.Path(rel); out.parent.mkdir(parents=True, exist_ok=True)
+                  out.write_bytes(zf.read(m))
+              print("unzipped bundle", z); found = True
+          if not pathlib.Path(NEED).exists():
+              raise SystemExit("scripts/build_sites.py not found. Put fly-chess-repo.zip in the repo root (or add scripts/build_sites.py).")
+          PY
       - name: Unzip zips and build sites
         run: python scripts/build_sites.py
       - name: Commit removal of superseded zips
