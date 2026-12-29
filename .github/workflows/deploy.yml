@@ -2,7 +2,6 @@ name: Deploy site from zips
 on:
   push:
     branches: [main]
-    paths: ['zips/**', 'index.html', 'scripts/**', 'engine/**', '.github/workflows/deploy.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -17,16 +16,49 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
+      - name: Unpack repo zip
+        run: |
+          python3 -I - <<'EOF'
+          import subprocess, zipfile
+          from pathlib import Path
+          KEY = "scripts/build_sites.py"  # a zip containing this is a copy of the whole repo
+          def when(p):
+              t = subprocess.run(["git", "log", "-1", "--format=%ct", "--", str(p)], capture_output=True, text=True).stdout.strip()
+              return int(t or 0)
+          found = []
+          for p in [*Path(".").iterdir(), *Path("zips").glob("*")]:
+              if p.suffix.lower() != ".zip": continue
+              with zipfile.ZipFile(p) as z:
+                  pre = [n[:-len(KEY)] for n in z.namelist() if n.endswith(KEY)]
+              if pre: found.append((when(p), str(p), min(pre, key=len)))
+          if found:
+              _, path, pre = max(found)
+              root = Path(".").resolve()
+              with zipfile.ZipFile(path) as z:
+                  for i in z.infolist():
+                      if i.is_dir() or not i.filename.startswith(pre): continue
+                      name = i.filename[len(pre):]
+                      parts = Path(name).parts
+                      if not parts or parts[0] in (".git", ".github") or "__pycache__" in parts: continue
+                      out = (root / name).resolve()
+                      if not out.is_relative_to(root): raise SystemExit("unsafe path: " + name)
+                      out.parent.mkdir(parents=True, exist_ok=True)
+                      out.write_bytes(z.read(i))
+              for _, p, _ in found: Path(p).unlink()
+              print("unpacked", path)
+          else:
+              print("no repo zip found")
+          EOF
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
-      - name: Unzip zips and build sites
+      - name: Build sites
         run: python scripts/build_sites.py
-      - name: Commit removal of superseded zips
+      - name: Commit unpacked files and removed zips
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A zips
-          if ! git diff --cached --quiet; then git commit -m "Remove superseded zips [skip ci]" && git push; fi
+          echo '_site/' >> .git/info/exclude; git add -A
+          if ! git diff --cached --quiet; then git commit -m "Unpack zips [skip ci]" && git push; fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with: { path: _site }
