@@ -1,0 +1,31 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fly connectome replay</title>
+<style>
+body{margin:0 auto;background:#0e1116;color:#e6e9ef;font:14px system-ui,sans-serif;padding:12px;max-width:760px}h1{font-size:18px;margin:4px 0 8px}
+.card{background:#171c24;border-radius:12px;padding:10px;margin-bottom:12px}.mut{color:#8a93a3;font-size:12px}
+#board{display:grid;grid-template-columns:repeat(8,1fr);width:100%;max-width:420px;aspect-ratio:1;margin:0 auto 8px;border-radius:6px;overflow:hidden}
+#board div{display:flex;align-items:center;justify-content:center;font-size:min(8vw,38px);line-height:1}.l{background:#b8c4d6}.d{background:#6b7f9c}
+canvas{width:100%;display:block;border-radius:8px;background:#0a0d12}button,select{background:#232b38;color:#e6e9ef;border:0;border-radius:8px;padding:8px 10px;font:inherit}
+</style></head><body>
+<h1>🪰 Whole fly brain (FlyWire connectome) replay</h1><div id="meta" class="mut">loading…</div>
+<div class="card"><div id="board"></div><div id="info"></div><div style="margin-top:8px"><button id="pp">Pause</button> <select id="sp"><option value="1200">slow</option><option value="600" selected>normal</option><option value="200">fast</option></select></div></div>
+<div class="card"><canvas id="brain" width="650" height="330"></canvas><div class="mut">78 brain regions, brighter = more spikes. Dots = 300 sampled neurons. Tap a region for its name.</div><div id="rname" class="mut"></div></div>
+<div class="card"><canvas id="chart" width="650" height="130"></canvas><div class="mut">Bad moves (%) per game</div></div>
+<script>
+const $=id=>document.getElementById(id),GL={p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};let M,frames=[],i=0,paused=false,flash={c:'',a:0},cur=null;
+function board(fen,mv){const b=$('board');b.innerHTML='';let r=0,c=0;const rows=fen.split(' ')[0].split('/');rows.forEach((row,r)=>{let c=0;for(const ch of row){if(/\d/.test(ch)){for(let k=0;k<+ch;k++,c++)cell(b,r,c)}else{cell(b,r,c,ch);c++}}});
+ function cell(b,r,c,ch){const d=document.createElement('div');d.className=(r+c)%2?'d':'l';if(ch){const w=ch==ch.toUpperCase();d.textContent=GL[ch.toLowerCase()];d.style.color=w?'#fff':'#111';d.style.textShadow=w?'0 0 2px #000,0 0 2px #000':'0 0 1px #fff'}
+ if(mv&&(sqn(r,c)==mv.slice(0,2)||sqn(r,c)==mv.slice(2,4)))d.style.outline='3px solid #f5a524',d.style.outlineOffset='-3px';b.appendChild(d)}function sqn(r,c){return 'abcdefgh'[c]+(8-r)}}
+const bx=$('brain').getContext('2d'),COLS=13,CW=50,CH=55;
+function draw(){bx.fillStyle='#0a0d12';bx.fillRect(0,0,650,330);if(cur&&M){cur.reg.forEach((v,k)=>{const x=(k%COLS)*CW,y=((k/COLS)|0)*CH;bx.fillStyle=`rgba(245,165,36,${.08+v/300})`;bx.fillRect(x+2,y+2,CW-4,CH-4)});
+ for(let k=0;k<300;k++){const n=+cur.n[k];if(!n)continue;const rg=M.viz[k],x=(rg%COLS)*CW+6+((k*37)%(CW-12)),y=((rg/COLS)|0)*CH+6+((k*53)%(CH-12));bx.fillStyle='#fff';bx.globalAlpha=Math.min(1,.3+n/6);bx.fillRect(x,y,3,3);bx.globalAlpha=1}}
+ if(flash.a>0){bx.fillStyle=`rgba(${flash.c},${flash.a*.3})`;bx.fillRect(0,0,650,330);flash.a-=.04}requestAnimationFrame(draw)}
+function chart(){const c=$('chart').getContext('2d'),h=M.stats.hist;c.fillStyle='#0a0d12';c.fillRect(0,0,650,130);c.strokeStyle='#f5a524';c.beginPath();h.forEach((v,k)=>{const x=k/Math.max(1,h.length-1)*646+2,y=126-v*1.2;k?c.lineTo(x,y):c.moveTo(x,y)});c.stroke()}
+function show(f){cur=f;board(f.f,f.m);const r=f.r;flash=r>0?{c:'245,165,36',a:.6}:r<0?{c:'255,77,79',a:1}:{c:'',a:0};
+ $('info').innerHTML=`Game ${f.g+1}, ply ${f.p}: <b>${f.s}</b> −${f.l}cp ${r>0?'🟡 dopamine':r<0?'⚡ shock':'neutral'}`;setTimeout(()=>{if(cur===f)board(f.f2,null)},+$('sp').value/2)}
+async function load(){M=await (await fetch('manifest.json')).json();const s=M.stats;$('meta').textContent=`${M.neurons.toLocaleString()} neurons, ${M.synapses_nnz.toLocaleString()} connections · ${s.games} games, W${s.w} L${s.l} D${s.d} · updated ${M.updated}`;chart();draw();
+ for(const c of M.chunks){frames.push(...await (await fetch(c)).json())} }
+async function loop(){await load();while(true){if(!paused&&frames.length){show(frames[i%frames.length]);i++}await new Promise(r=>setTimeout(r,+$('sp').value))}}
+$('pp').onclick=()=>{paused=!paused;$('pp').textContent=paused?'Play':'Pause'};
+$('brain').onclick=e=>{const r=e.target.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*650,y=(e.clientY-r.top)/r.height*330,k=((y/CH)|0)*COLS+((x/CW)|0);$('rname').textContent=M&&M.regions[k]?'Region: '+M.regions[k]:''};
+loop();
+</script></body></html>

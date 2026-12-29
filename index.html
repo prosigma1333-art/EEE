@@ -1,0 +1,125 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fly Brain vs Stockfish</title>
+<style>
+:root{--bg:#0e1116;--card:#171c24;--tx:#e6e9ef;--mut:#8a93a3;--acc:#f5a524}
+*{box-sizing:border-box}body{margin:0 auto;background:var(--bg);color:var(--tx);font:14px system-ui,sans-serif;padding:12px;max-width:980px}
+h1{font-size:18px;margin:4px 0 10px}.grid{display:grid;gap:12px;grid-template-columns:1fr}@media(min-width:800px){.grid{grid-template-columns:1fr 1fr}}
+.card{background:var(--card);border-radius:12px;padding:10px;margin-bottom:12px}.grid .card{margin:0}
+#board{display:grid;grid-template-columns:repeat(8,1fr);width:100%;max-width:440px;aspect-ratio:1;margin:0 auto 8px;border-radius:6px;overflow:hidden}
+#board div{display:flex;align-items:center;justify-content:center;font-size:min(8vw,40px);line-height:1}
+.l{background:#b8c4d6}.d{background:#6b7f9c}.hl{outline:3px solid var(--acc);outline-offset:-3px}.sel{box-shadow:inset 0 0 0 4px #3ddc97}.tg{box-shadow:inset 0 0 0 3px rgba(61,220,151,.6)}#board div{cursor:pointer;user-select:none}
+canvas{width:100%;display:block;border-radius:8px;background:#0a0d12}
+button,select{background:#232b38;color:var(--tx);border:0;border-radius:8px;padding:8px 10px;font:inherit}button#go{background:var(--acc);color:#111;font-weight:600}
+#ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#log div{padding:2px 0;font-size:13px}#msg,.mut{color:var(--mut);font-size:12px}a{color:var(--acc)}
+</style></head><body>
+<h1>🪰 Fly brain vs Stockfish</h1>
+<div class="card" id="ctl">
+<select id="mode"><option value="sf">Live · Stockfish Lite</option><option value="turbo">Turbo · lite engine</option><option value="human">1v1 · You vs Fly</option><option value="martin">1v1 · Fly vs Martin-style bot</option></select>
+<label id="sl" hidden><span id="slt">You play</span> <select id="side"><option value="w">White</option><option value="b">Black</option></select></label>
+<label>depth <input type="range" id="depth" min="1" max="20" value="6"> <span id="dv">6</span></label>
+<label>delay <input type="range" id="delay" min="0" max="1000" step="50" value="150"></label>
+<button id="go">Start</button><button id="sv">Save</button><button id="ex">Export</button><button id="im">Import</button><button id="rs">Reset</button>
+<input type="file" id="fi" accept=".json" hidden><div id="msg" style="width:100%"></div></div>
+<div class="grid">
+<div class="card"><div id="board"></div><div id="stats"></div></div>
+<div class="card"><canvas id="brain" width="640" height="300"></canvas><div class="mut">2048 Kenyon cells: orange = strengthened, blue = shocked, white = firing now</div><div id="log"></div></div>
+</div>
+<div class="card"><canvas id="chart" width="640" height="140"></canvas><div class="mut">Bad moves (%) per game, lower is better</div></div>
+<p class="mut"><a href="sites/fly-replay/">Full-connectome fly replay</a> (once the simulate workflow has run). Real wiring: FlyWire connectome (139,255 neurons) on <a href="https://zenodo.org/records/10676866">Zenodo</a> and <a href="https://codex.flywire.ai/">Codex</a>. This page runs a mushroom-body-style model of it. The full connectome is too big to stream from a static site.</p>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),N=2048,W=new Float32Array(N),VAL={p:100,n:300,b:300,r:500,q:900,k:0},GL={p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'},MAXPLY=80,EPS=.08;
+let g=new Chess(),last=null,pain={},st={games:0,moves:0,w:0,l:0,d:0,hist:[]},recent=[],fin=[],running=false,sfw=null,sfres=null,act=[],mb=0,dop=0,shk=0,flash={c:'0,0,0',a:0};
+const hh=s=>{let x=2166136261;for(let i=0;i<s.length;i++){x^=s.charCodeAt(i);x=Math.imul(x,16777619)}return x>>>0};
+const pk=f=>f.split(' ').slice(0,4).join(' ');
+function kcs(fen,m){const p=pk(fen),f=[m.piece+m.from+m.to,m.piece+m.to+(m.captured||'x'),p+m.from+m.to,m.piece+m.from,m.piece+m.to+(m.promotion||'')],o=[];f.forEach(s=>{for(let j=0;j<3;j++)o.push(hh(s+'|'+j)%N)});return o}
+function flyPick(fen,ms,eps=EPS){const p=pk(fen),sc=ms.map(m=>{const k=kcs(fen,m);let v=0;k.forEach(i=>v+=W[i]);v-=3*(pain[p+m.from+m.to]||0);return{m,k,v}});
+ if(Math.random()<eps)return sc[Math.random()*sc.length|0];
+ const mx=Math.max(...sc.map(s=>s.v)),ex=sc.map(s=>Math.exp((s.v-mx)/.5));let r=Math.random()*ex.reduce((a,b)=>a+b,0);
+ for(let i=0;i<sc.length;i++){r-=ex[i];if(r<=0)return sc[i]}return sc[0]}
+function learn(pick,fen,loss){const r=loss<=30?1:loss>=150?-Math.min(2,loss/150):0;
+ pick.k.forEach(i=>W[i]=Math.max(-6,Math.min(6,W[i]+.4*r)));
+ if(r<0){const k=pk(fen)+pick.m.from+pick.m.to;pain[k]=(pain[k]||0)+1;shk=Math.min(1,-r);flash={c:'255,77,79',a:1}}
+ else if(r>0){dop=1;flash={c:'245,165,36',a:.6}}
+ act=pick.k;mb=pick.v;st.moves++;recent.push(loss>=150?1:0);if(recent.length>300)recent.shift();
+ log(`${pick.m.san}  −${Math.round(loss)}cp  ${r>0?'🟡 dopamine':r<0?'⚡ shock (remembered)':'neutral'}`,r>0?'#f5a524':r<0?'#ff6b6d':'#8a93a3');return r}
+const gain=m=>(m.captured?VAL[m.captured]:0)+(m.promotion?800:0);
+function lite(g){return g.moves({verbose:true}).map(m=>{g.move({from:m.from,to:m.to,promotion:m.promotion});let s=gain(m);if(g.in_checkmate())s=9999;else{let mx=0;for(const o of g.moves({verbose:true}))mx=Math.max(mx,gain(o));s-=mx}g.undo();return{m,s}})}
+function initSF(){if(sfw)return;try{
+ sfw=new Worker('engine/stockfish-19-lite-single.js');
+ sfw.onerror=()=>{sfw=null;$('msg').textContent='Stockfish Lite failed to load, use Turbo'};
+ sfw.onmessage=e=>{const l=typeof e.data=='string'?e.data:'';if(l=='uciok')$('msg').textContent='Stockfish Lite ready';if(!sfres)return;const m=l.match(/score (cp|mate) (-?\d+)/);if(m)sfres.sc=m[1]=='cp'?+m[2]:(+m[2]>0?10000:-10000);
+ if(l.startsWith('bestmove')){const r=sfres;sfres=null;r.done({sc:r.sc,best:l.split(' ')[1]})}};sfw.postMessage('uci')}catch(e){sfw=null;$('msg').textContent='Stockfish Lite failed to load, use Turbo'}}
+const sf=(fen,d)=>new Promise(done=>{sfres={sc:0,done};setTimeout(()=>{if(sfres&&sfres.done==done){sfres=null;done({sc:0,best:'(none)'})}},20000);sfw.postMessage('position fen '+fen);sfw.postMessage('go depth '+d)});
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));let ty=0;
+async function playGame(){g=new Chess();last=null;const mode=$('mode').value,d=+$('depth').value;
+ for(let i=0;i<2;i++){const ms=g.moves({verbose:true});g.move(ms[Math.random()*ms.length|0])}
+ while(!g.game_over()&&g.history().length<MAXPLY&&running){
+  const fen=g.fen();let loss=0,reply=null,pick,scs;
+  if(mode=='sf'){const b=await sf(fen,d);pick=flyPick(fen,g.moves({verbose:true}));g.move({from:pick.m.from,to:pick.m.to,promotion:pick.m.promotion});last=pick.m;
+   if(g.in_checkmate())loss=0;else if(!g.game_over()){const a=await sf(g.fen(),d);loss=Math.max(0,b.sc+a.sc);reply=a.best}}
+  else{scs=lite(g);const best=Math.max(...scs.map(x=>x.s));pick=flyPick(fen,scs.map(x=>x.m));loss=Math.max(0,best-scs.find(x=>x.m===pick.m).s);g.move({from:pick.m.from,to:pick.m.to,promotion:pick.m.promotion});last=pick.m;
+   if(!g.game_over()){const o=lite(g),mx=Math.max(...o.map(x=>x.s)),c=o.filter(x=>x.s==mx),om=c[Math.random()*c.length|0].m;reply={from:om.from,to:om.to,promotion:om.promotion}}}
+  learn(pick,fen,loss);
+  if(mode=='sf'){if(reply&&reply!='(none)'){await sleep(+$('delay').value/2);g.move({from:reply.slice(0,2),to:reply.slice(2,4),promotion:reply[4]});last={from:reply.slice(0,2),to:reply.slice(2,4)}}}
+  else if(reply){g.move(reply);last=reply}
+  if(mode=='sf'||performance.now()-ty>90){drawBoard();ui()}
+  if(mode=='sf')await sleep(+$('delay').value);else if(performance.now()-ty>12){await sleep(0);ty=performance.now()}
+ }
+ if(!running&&!g.game_over()&&g.history().length<MAXPLY)return;
+ if(g.in_checkmate()){g.turn()=='b'?st.w++:st.l++}else st.d++;
+ st.games++;fin.push(Date.now());st.hist.push(Math.round(100*recent.reduce((a,b)=>a+b,0)/Math.max(1,recent.length)));if(st.hist.length>400)st.hist.shift();drawBoard();ui()}
+let trainP=Promise.resolve();
+async function train(){running=true;$('go').textContent='Pause';
+ if($('mode').value=='sf'){initSF();if(!sfw){running=false;$('go').textContent='Start';return}}
+ const t=setInterval(save,5000);$('msg').textContent='';while(running)await playGame();clearInterval(t);save();$('go').textContent='Start'}
+let sel=null,flip=false,human=null,match=0;
+function drawBoard(){const b=$('board');b.innerHTML='';const bd=g.board(),tg=sel?g.moves({square:sel,verbose:true}).map(m=>m.to):[];
+ for(let i=0;i<64;i++){const k=flip?63-i:i,r=k/8|0,c=k%8,p=bd[r][c],s=document.createElement('div'),sq='abcdefgh'[c]+(8-r);
+ s.className=((r+c)%2?'d':'l')+(last&&(last.from==sq||last.to==sq)?' hl':'')+(sel==sq?' sel':'')+(tg.includes(sq)?' tg':'');
+ if(p){s.textContent=GL[p.type];s.style.color=p.color=='w'?'#fff':'#111';s.style.textShadow=p.color=='w'?'0 0 2px #000,0 0 2px #000':'0 0 1px #fff'}s.onclick=()=>tap(sq);b.appendChild(s)}}
+function tap(sq){if(!human)return;
+ if(sel){const m=g.move({from:sel,to:sq,promotion:'q'});if(m){sel=null;last=m;const done=human;human=null;drawBoard();done();return}}
+ const p=g.get(sq);sel=p&&p.color==g.turn()?sq:null;drawBoard()}
+// 1v1: the fly only plays. No learn(), so weights, pain memories and stats stay as they are.
+function martin(){const ms=g.moves({verbose:true});if(Math.random()<.6)return ms[Math.random()*ms.length|0];
+ const mx=Math.max(...ms.map(gain)),c=ms.filter(m=>gain(m)==mx);return c[Math.random()*c.length|0]}
+function flyMatch(){const ms=g.moves({verbose:true}),pick=flyPick(g.fen(),ms,0);act=pick.k;mb=pick.v;return pick.m}
+function stopMatch(){match++;human=null;sel=null;$('go').textContent='Start'}
+async function playMatch(mode){const id=++match,opp=$('side').value,name=mode=='human'?'You':'Martin-style bot';
+ g=new Chess();last=null;sel=null;flip=mode=='human'&&opp=='b';$('log').innerHTML='';$('go').textContent='Stop';drawBoard();
+ while(!g.game_over()){
+  if(g.turn()==opp&&mode=='human'){$('msg').textContent='Your move';await new Promise(done=>human=done);if(id!=match)return}
+  else{$('msg').textContent=(g.turn()==opp?name:'Fly')+' is thinking…';await sleep(Math.max(250,+$('delay').value));if(id!=match)return;
+   const fly=g.turn()!=opp,m=g.move(fly?flyMatch():martin());last=m;log((fly?'🪰 ':'🤖 ')+m.san,fly?'#f5a524':'#8a93a3');drawBoard()}
+ }
+ $('msg').textContent=g.in_checkmate()?(g.turn()==opp?'Checkmate. The fly wins 🪰':'Checkmate. '+name+(name=='You'?' win':' wins')):'Draw';$('go').textContent='Start'}
+const isMatch=()=>['human','martin'].includes($('mode').value);
+async function run(){
+ if(isMatch()){if($('go').textContent=='Stop'){stopMatch();$('msg').textContent='Stopped';return}
+  const mode=$('mode').value,id=++match;running=false;$('go').textContent='Stop';await trainP;if(id==match)playMatch(mode);return}
+ if(running){running=false;return}await trainP;trainP=train()}
+$('mode').onchange=()=>{running=false;stopMatch();const m=$('mode').value;$('sl').hidden=!isMatch();$('slt').textContent=m=='martin'?'Martin plays':'You play';$('msg').textContent=isMatch()?'Press Start. The fly does not learn in this mode.':'';if(!isMatch())flip=false;drawBoard()};
+function log(t,c){const d=document.createElement('div');d.textContent=t;d.style.color=c;$('log').prepend(d);while($('log').children.length>8)$('log').lastChild.remove()}
+function ui(){const now=Date.now();fin=fin.filter(t=>now-t<10000);const r=Math.round(100*recent.reduce((a,b)=>a+b,0)/Math.max(1,recent.length));
+ $('stats').innerHTML=`Games <b>${st.games}</b> · W${st.w} L${st.l} D${st.d}<br>Moves <b>${st.moves}</b> · bad moves <b>${r}%</b> (last ${recent.length})<br>Pain memories <b>${Object.keys(pain).length}</b> · games/10s <b>${fin.length}</b>`;
+ const c=$('chart').getContext('2d');c.fillStyle='#0a0d12';c.fillRect(0,0,640,140);c.strokeStyle='#f5a524';c.beginPath();st.hist.forEach((v,i)=>{const x=i/Math.max(1,st.hist.length-1)*636+2,y=136-v*1.3;i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke()}
+const bx=$('brain').getContext('2d');
+function frame(){bx.fillStyle='#0a0d12';bx.fillRect(0,0,640,300);
+ for(let i=0;i<N;i++){const v=W[i];bx.fillStyle=v>.05?`rgba(245,165,36,${Math.min(1,.25+v/3)})`:v<-.05?`rgba(77,160,255,${Math.min(1,.25-v/3)})`:'#1a212c';bx.fillRect((i%64)*10+1,((i/64)|0)*8+1,8,6)}
+ bx.fillStyle='#fff';for(const i of act)bx.fillRect((i%64)*10-1,((i/64)|0)*8-1,12,10);
+ bx.font='11px system-ui';bx.fillStyle='#8a93a3';bx.fillText('dopamine',4,274);bx.fillText('shock',4,290);bx.fillText('MBON',330,274);
+ bx.fillStyle='#f5a524';bx.fillRect(64,266,dop*200,8);bx.fillStyle='#ff4d4f';bx.fillRect(64,282,shk*200,8);
+ bx.fillStyle='#3ddc97';bx.fillRect(370,266,Math.max(0,Math.min(1,(mb+6)/12))*200,8);
+ if(flash.a>0){bx.fillStyle=`rgba(${flash.c},${flash.a*.35})`;bx.fillRect(0,0,640,300);flash.a-=.03}
+ dop*=.96;shk*=.96;requestAnimationFrame(frame)}
+const b64=a=>btoa(String.fromCharCode(...new Uint8Array(a.buffer))),unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer;
+const snap=()=>JSON.stringify({w:b64(W),pain,st});
+function apply(d){W.set(new Float32Array(unb64(d.w)));pain=d.pain||{};Object.assign(st,d.st||{});recent=[];ui()}
+function save(){try{localStorage.setItem('flybrain1',snap());$('msg').textContent='Saved '+new Date().toLocaleTimeString()}catch(e){}}
+$('go').onclick=run;$('sv').onclick=save;$('depth').oninput=e=>$('dv').textContent=e.target.value;
+$('ex').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([snap()],{type:'application/json'}));a.download='fly-brain-save.json';a.click()};
+$('im').onclick=()=>$('fi').click();$('fi').onchange=async e=>{try{apply(JSON.parse(await e.target.files[0].text()))}catch(x){$('msg').textContent='Bad save file'}};
+$('rs').onclick=()=>{if(confirm('Wipe the fly\'s memory?')){W.fill(0);pain={};st={games:0,moves:0,w:0,l:0,d:0,hist:[]};recent=[];localStorage.removeItem('flybrain1');ui()}};
+try{const d=localStorage.getItem('flybrain1');if(d)apply(JSON.parse(d))}catch(e){}
+drawBoard();ui();frame();
+</script></body></html>
